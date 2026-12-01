@@ -1,0 +1,147 @@
+name: render-threejs
+
+# Pont three.js : rend des frames (cartoon-audio-short, render.mjs) ou des
+# chunks MP4 (faceless-shorts, capture.mjs video) en parallele sur des
+# runners GitHub Actions, a partir d'un bundle.zip (release ephemere creee
+# par render-node/threejs/dispatch_threejs.py).
+#
+# Contrat du bundle :
+#   threespec.json : {"engine":"cartoon"|"faceless","fps":30,"f0":0,"f1":789,
+#                     "quality":0.96, "qs":""}
+#   cartoon  : web/ + render.mjs + package.json (+ package-lock.json)
+#              -> artifact frames-chunk-N : fXXXX.jpg 1080x1920 (qualite 0.96)
+#   faceless : projet faceless complet (index.html, src/, tools/, vendor/,
+#              data/, fonts/, script.json) hors renders/ review/
+#              -> artifact chunk-N : chunk-N.mp4 (CRF 18, 30 fps)
+#              Le decoupage se fait en secondes : chunk frames a..b = video
+#              [a/fps, (b+1)/fps] via `node tools/capture.mjs video`.
+#              Chrome est preinstallé sur les runners ubuntu-latest
+#              (/usr/bin/google-chrome) ; SOFTWARE_GL=1 force SwiftShader.
+#
+# Repo PUBLIC obligatoire : minutes illimitees + runners 4 vCPU / 16 Go.
+# NE PAS deplacer ce workflow dans render-node (PRIVE : 2000 min/mois,
+# runners 2 vCPU, artifacts 500 Mo partages).
+# Artifacts : retention 1 jour, le dispatcher les supprime apres
+# telechargement (API artifacts) pour ne pas consommer le quota.
+# JAMAIS de PNG en artifact (790 PNG 1080x1920 = plusieurs Go).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag portant bundle.zip (threespec.json + projet)"
+        required: true
+      chunks:
+        description: "Nombre de chunks paralleles (790 images / chunks)"
+        required: true
+        default: "10"
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+      fps: ${{ steps.mk.outputs.fps }}
+      engine: ${{ steps.mk.outputs.engine }}
+      quality: ${{ steps.mk.outputs.quality }}
+      qs: ${{ steps.mk.outputs.qs }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - id: mk
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          spec = json.load(open("bundle/threespec.json"))
+          f0, f1 = int(spec["f0"]), int(spec["f1"])
+          n = max(1, int("${{ inputs.chunks }}"))
+          total = f1 - f0 + 1
+          per = (total + n - 1) // n
+          inc = []
+          for i in range(n):
+              a = f0 + i * per
+              b = min(f1, a + per - 1)
+              if a <= b:
+                  inc.append({"idx": i, "a": a, "b": b})
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write("matrix=" + json.dumps({"include": inc}) + "\n")
+              fh.write("fps=" + str(spec.get("fps", 30)) + "\n")
+              fh.write("engine=" + str(spec.get("engine", "cartoon")) + "\n")
+              fh.write("quality=" + str(spec.get("quality", 0.96)) + "\n")
+              fh.write("qs=" + str(spec.get("qs", "")) + "\n")
+          print("engine:", spec.get("engine"), "| frames:", total,
+                "| chunks:", len(inc), "| par chunk:", per)
+          EOF
+
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prep.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - name: Playwright browser (cache)
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-1.65-${{ runner.os }}
+      - name: Install cartoon deps (playwright)
+        if: needs.prep.outputs.engine == 'cartoon'
+        working-directory: bundle
+        run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund playwright; fi
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = 'true' ]; then npx playwright install chromium; else npx playwright install --with-deps chromium; fi
+      - name: Render chunk ${{ matrix.idx }} (cartoon frames ${{ matrix.a }}-${{ matrix.b }})
+        if: needs.prep.outputs.engine == 'cartoon'
+        working-directory: bundle
+        run: |
+          export CHROME_PATH="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          echo "CHROME_PATH=$CHROME_PATH"
+          mkdir -p ../frames
+          RESUME=1 node render.mjs ../frames "${{ matrix.a }}-${{ matrix.b }}" 1 "${{ needs.prep.outputs.quality }}" 2>&1 | tee ../render-${{ matrix.idx }}.log
+          grep -E "done [0-9]+ frames" ../render-${{ matrix.idx }}.log | tail -1 > ../timing-${{ matrix.idx }}.txt || echo "timing missing" > ../timing-${{ matrix.idx }}.txt
+          ls ../frames | wc -l
+      - name: Render chunk ${{ matrix.idx }} (faceless ${{ matrix.a }}-${{ matrix.b }})
+        if: needs.prep.outputs.engine == 'faceless'
+        working-directory: bundle
+        run: |
+          which google-chrome || ls /usr/bin/google-chrome || { echo "Chrome introuvable sur le runner"; exit 1; }
+          python3 -c "print('start=%s end=%s' % (${{ matrix.a }}/${{ needs.prep.outputs.fps }}, (${{ matrix.b }}+1)/${{ needs.prep.outputs.fps }}))"
+          A0=$(python3 -c "print(${{ matrix.a }}/${{ needs.prep.outputs.fps }})")
+          A1=$(python3 -c "print((${{ matrix.b }}+1)/${{ needs.prep.outputs.fps }})")
+          SOFTWARE_GL=1 QS="${{ needs.prep.outputs.qs }}" FPS="${{ needs.prep.outputs.fps }}" node tools/capture.mjs video "../chunk-${{ matrix.idx }}.mp4" "$A0" "$A1" 2>&1 | tee "../render-${{ matrix.idx }}.log"
+          ls -la "../chunk-${{ matrix.idx }}.mp4"
+      - name: Upload frames chunk ${{ matrix.idx }}
+        if: needs.prep.outputs.engine == 'cartoon'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-chunk-${{ matrix.idx }}
+          path: |
+            frames/*.jpg
+            timing-${{ matrix.idx }}.txt
+          retention-days: 1
+      - name: Upload video chunk ${{ matrix.idx }}
+        if: needs.prep.outputs.engine == 'faceless'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.idx }}
+          path: |
+            chunk-${{ matrix.idx }}.mp4
+            timing-${{ matrix.idx }}.txt
+          retention-days: 1
