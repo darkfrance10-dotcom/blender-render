@@ -120,7 +120,12 @@ jobs:
       - name: Install ffmpeg (faceless video pipe)
         if: needs.prep.outputs.engine == 'faceless'
         run: |
-          which ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          if which ffmpeg >/dev/null 2>&1; then ffmpeg -version | head -1; exit 0; fi
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break
+            echo "ffmpeg install tentative $i echouee, nouvelle tentative dans 15 s"
+            sleep 15
+          done
           ffmpeg -version | head -1
       - name: Render chunk ${{ matrix.idx }} (faceless ${{ matrix.a }}-${{ matrix.b }})
         if: needs.prep.outputs.engine == 'faceless'
