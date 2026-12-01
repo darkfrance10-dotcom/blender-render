@@ -99,7 +99,7 @@ jobs:
       - name: Render chunk ${{ matrix.idx }} (frames ${{ matrix.a }}-${{ matrix.b }})
         run: |
           ~/blender/blender -b bundle/scene.blend --python bundle/apply_spec.py -E CYCLES \
-            -o //frames/f_#### -F PNG -s ${{ matrix.a }} -e ${{ matrix.b }} -a \
+            -o frames/f_#### -F PNG -s ${{ matrix.a }} -e ${{ matrix.b }} -a \
             -- --cycles-device CPU
       - name: Encode chunk
         run: |
