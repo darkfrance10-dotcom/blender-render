@@ -86,7 +86,8 @@ jobs:
           cd ~
           curl -fsSL -o blender-4.5.10-linux-x64.tar.xz https://download.blender.org/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz
           curl -fsSL -o blender-4.5.10.sha256 https://download.blender.org/release/Blender4.5/blender-4.5.10.sha256
-          sha256sum -c blender-4.5.10.sha256
+          # Le .sha256 liste TOUTES les plateformes : ne verifier que le tarball linux.
+          grep 'linux-x64' blender-4.5.10.sha256 | sha256sum -c -
           tar -xJf blender-4.5.10-linux-x64.tar.xz
           mv blender-4.5.10-linux-x64 blender
       - name: Download bundle
