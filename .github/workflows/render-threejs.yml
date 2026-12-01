@@ -117,6 +117,11 @@ jobs:
           RESUME=1 node render.mjs ../frames "${{ matrix.a }}-${{ matrix.b }}" 1 "${{ needs.prep.outputs.quality }}" 2>&1 | tee ../render-${{ matrix.idx }}.log
           grep -E "done [0-9]+ frames" ../render-${{ matrix.idx }}.log | tail -1 > ../timing-${{ matrix.idx }}.txt || echo "timing missing" > ../timing-${{ matrix.idx }}.txt
           ls ../frames | wc -l
+      - name: Install ffmpeg (faceless video pipe)
+        if: needs.prep.outputs.engine == 'faceless'
+        run: |
+          which ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg; }
+          ffmpeg -version | head -1
       - name: Render chunk ${{ matrix.idx }} (faceless ${{ matrix.a }}-${{ matrix.b }})
         if: needs.prep.outputs.engine == 'faceless'
         working-directory: bundle
