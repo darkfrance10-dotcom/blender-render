@@ -1,28 +1,30 @@
 name: render-blender
 
-# Pont Blender : rend une scene .blend (Cycles CPU) en parallele sur des
-# runners GitHub Actions, a partir d'un bundle.zip (release ephemere creee
-# par blender/dispatch_blender.py).
+# Pont Blender : rend une scene RicksClips (scene.py du skill + data/ exporte)
+# en parallele sur des runners GitHub Actions, a partir d'un bundle.zip
+# (release ephemere creee par blender/dispatch_blender.py).
 # Contrat du bundle :
-#   scene.blend     : scene avec ressources packees (File > External Data > Pack Resources)
-#   blenderspec.json: {"fps": 60, "f0": 1, "f1": 3600, "engine": "CYCLES", "samples": 64}
-#   apply_spec.py   : applique blenderspec.json a la scene (resolution, fps, moteur, samples, denoise)
-# Les chunks encodes (mp4) reviennent en artifacts, l'assemblage (concat
-# -c copy) est fait par le job assemble ; video-final.mp4 est l'artifact final.
-# JAMAIS de PNG en artifact (3600 PNG 1440x2560 = 4-10 Go > 500 Mo gratuits).
+#   scene.py        : scene.py construit par blender/build.py (parts/*.py)
+#   data/           : frames.json + cards/*.webp + tex/*.png (node export.mjs)
+#   blenderspec.json: {"fps": 30, "f0": 0, "f1": 1019, "engine": "BLENDER_EEVEE_NEXT",
+#                      "samples": 16, "resolution_x": 1080, "resolution_y": 1920}
+# Le moteur vient de la spec (EEVEE Next logiciel via llvmpipe, ou CYCLES CPU).
+# Chaque chunk rend ses frames avec scene.py (le driver du skill, f_drive.py),
+# puis les encode en mp4 ; l'assemblage (concat -c copy) est fait par le job
+# assemble ; video-final.mp4 est l'artifact final.
+# JAMAIS de PNG en artifact (1020 PNG 1080x1920 = ~1-2 Go > 500 Mo gratuits).
 # Repo PUBLIC recommande : minutes illimitees + runners 4 vCPU / 16 Go.
-# En repo prive : 2000 min/mois, runners 2 vCPU -> une video = 45-180 % du budget.
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag portant bundle.zip (scene.blend + blenderspec.json + apply_spec.py)"
+        description: "Release tag portant bundle.zip (scene.py + data/ + blenderspec.json)"
         required: true
       chunks:
-        description: "Nombre de chunks paralleles (3600 images / chunks)"
+        description: "Nombre de chunks paralleles (1020 images / chunks)"
         required: true
-        default: "20"
+        default: "10"
 
 jobs:
   prep:
@@ -30,6 +32,8 @@ jobs:
     outputs:
       matrix: ${{ steps.mk.outputs.matrix }}
       fps: ${{ steps.mk.outputs.fps }}
+      engine: ${{ steps.mk.outputs.engine }}
+      samples: ${{ steps.mk.outputs.samples }}
     steps:
       - uses: actions/checkout@v4
       - name: Download bundle
@@ -53,10 +57,15 @@ jobs:
               b = min(f1, a + per - 1)
               if a <= b:
                   inc.append({"idx": i, "a": a, "b": b})
+          eng = str(spec.get("engine", "BLENDER_EEVEE_NEXT")).upper()
+          eng = "EEVEE" if "EEVEE" in eng else eng  # scene.py: EEVEE|CYCLES|WORKBENCH
           with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
               fh.write("matrix=" + json.dumps({"include": inc}) + "\n")
-              fh.write("fps=" + str(spec.get("fps", 60)) + "\n")
-          print("frames:", total, "| chunks:", len(inc), "| par chunk:", per)
+              fh.write("fps=" + str(spec.get("fps", 30)) + "\n")
+              fh.write("engine=" + eng + "\n")
+              fh.write("samples=" + str(spec.get("samples", 16)) + "\n")
+          print("frames:", total, "| chunks:", len(inc), "| par chunk:", per,
+                "| engine:", eng, "| samples:", spec.get("samples", 16))
           EOF
 
   render:
@@ -73,7 +82,7 @@ jobs:
       - name: System libs (Blender headless)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libxkbcommon0 libsm6 libice6 xz-utils
+          sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libegl1 libegl-mesa0 libgbm1 libxkbcommon0 libsm6 libice6 xz-utils
       - name: Blender 4.5.10 (cache)
         id: blender-cache
         uses: actions/cache@v4
@@ -96,17 +105,23 @@ jobs:
         run: |
           gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
           python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
-      - name: Render chunk ${{ matrix.idx }} (frames ${{ matrix.a }}-${{ matrix.b }})
+      - name: Render chunk ${{ matrix.idx }} (frames ${{ matrix.a }}-${{ matrix.b }}, ${{ needs.prep.outputs.engine }})
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          ~/blender/blender -b bundle/scene.blend --python bundle/apply_spec.py -E CYCLES \
-            -o frames/f_#### -F PNG -s ${{ matrix.a }} -e ${{ matrix.b }} -a \
-            -- --cycles-device CPU
+          cd bundle
+          ~/blender/blender -b -P scene.py -- --data data --out ../frames \
+            --frames ${{ matrix.a }}-${{ matrix.b }} \
+            --engine ${{ needs.prep.outputs.engine }} \
+            --samples ${{ needs.prep.outputs.samples }} --aspect 9:16
+          cd ..
+          ls frames/ | head -3; ls frames/ | wc -l
       - name: Encode chunk
         run: |
           pip install --quiet imageio-ffmpeg
           FF=$(python3 -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
           N=$(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
-          "$FF" -y -framerate ${{ needs.prep.outputs.fps }} -start_number ${{ matrix.a }} -i frames/f_%04d.png -frames:v $N -c:v libx264 -pix_fmt yuv420p -crf 16 chunk-${{ matrix.idx }}.mp4
+          "$FF" -y -framerate ${{ needs.prep.outputs.fps }} -start_number ${{ matrix.a }} -i frames/f_%04d.jpg -frames:v $N -c:v libx264 -pix_fmt yuv420p -crf 16 chunk-${{ matrix.idx }}.mp4
           ls -la chunk-${{ matrix.idx }}.mp4
       - uses: actions/upload-artifact@v4
         with:
