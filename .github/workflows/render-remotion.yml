@@ -1,0 +1,115 @@
+name: render-remotion
+
+# Pont Remotion (animated-shorts-kit) : rend les chunks MP4 d'une video
+# (comp Video 1080x1920 @30) en parallele sur des runners GitHub Actions,
+# a partir d'un bundle.zip (release ephemere creee par
+# render-node/remotion/dispatch_remotion.py).
+#
+# Contrat du bundle :
+#   remotion.json : {"video":"02_sliced-bread","f0":0,"f1":1893,"fps":30}
+#   code/ : sources du kit (src/, package.json, package-lock.json,
+#           remotion.config.ts, tsconfig.json, public/) SANS node_modules
+#           -> artifact chunk-N : chunk-N.mp4 (h264, 1080x1920, 30 fps, sans audio)
+#           Le rendu est SANS audio (--props voice=false) : la VO est muxee
+#           a la fin cote local (mux-vo.sh), ce qui evite tout glitch de jointure AAC.
+#
+# Chrome est preinstallé sur les runners ubuntu-latest (/usr/bin/google-chrome) ;
+# Remotion l'utilise via --browser-executable ; le rendu WebGL passe par SwiftShader
+# (le kit interdit le cloud dans son README, mais Zod a ordonne le rendu cloud
+# le 3 dec. 2026 - le pont GitHub existe deja pour three.js/Blender).
+#
+# Repo PUBLIC obligatoire : minutes illimitees + runners 4 vCPU / 16 Go.
+# Artifacts : retention 1 jour, le dispatcher les supprime apres telechargement
+# (API artifacts) pour ne pas consommer le quota.
+# JAMAIS de PNG en artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag portant bundle.zip (remotion.json + code/)"
+        required: true
+      chunks:
+        description: "Nombre de chunks paralleles (1894 frames / chunks)"
+        required: true
+        default: "32"
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+      video: ${{ steps.mk.outputs.video }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - id: mk
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          spec = json.load(open("bundle/remotion.json"))
+          f0, f1 = int(spec["f0"]), int(spec["f1"])
+          n = max(1, int("${{ inputs.chunks }}"))
+          total = f1 - f0 + 1
+          per = (total + n - 1) // n
+          inc = []
+          for i in range(n):
+              a = f0 + i * per
+              b = min(f1, a + per - 1)
+              if a <= b:
+                  inc.append({"idx": i, "a": a, "b": b})
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write("matrix=" + json.dumps({"include": inc}) + "\n")
+              fh.write("video=" + str(spec["video"]) + "\n")
+          print("video:", spec["video"], "| frames:", total,
+                "| chunks:", len(inc), "| par chunk:", per)
+          EOF
+
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prep.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - name: Install deps
+        working-directory: bundle/code
+        run: |
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+          ls node_modules/.bin/remotion
+      - name: Render chunk ${{ matrix.idx }} (frames ${{ matrix.a }}-${{ matrix.b }})
+        working-directory: bundle/code
+        env:
+          VIDEO: ${{ needs.prep.outputs.video }}
+          REMOTION_LOOK: lite
+        run: |
+          which google-chrome || { echo "Chrome introuvable sur le runner"; exit 1; }
+          START=$(date +%s)
+          npx remotion render src/index.ts Video "../../chunk-${{ matrix.idx }}.mp4" --frames=${{ matrix.a }}-${{ matrix.b }} --codec h264 --concurrency=1 --timeout=180000 --props='{"voice": false}' --browser-executable=/usr/bin/google-chrome 2>&1 | tee "../../render-${{ matrix.idx }}.log"
+          END=$(date +%s)
+          NFRAMES=$(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
+          echo "done $NFRAMES frames, $(( (END - START) / NFRAMES )) s/frame" > "../../timing-${{ matrix.idx }}.txt"
+          ls -la "../../chunk-${{ matrix.idx }}.mp4"
+      - name: Upload video chunk ${{ matrix.idx }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.idx }}
+          path: |
+            chunk-${{ matrix.idx }}.mp4
+            timing-${{ matrix.idx }}.txt
+          retention-days: 1
