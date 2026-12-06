@@ -33,6 +33,10 @@ on:
         description: "Nombre de chunks paralleles (1894 frames / chunks)"
         required: true
         default: "32"
+      exp:
+        description: "Look experiment flag, e.g. studio (empty = default look)"
+        required: false
+        default: ""
 
 jobs:
   prep:
@@ -100,7 +104,9 @@ jobs:
         run: |
           which google-chrome || { echo "Chrome introuvable sur le runner"; exit 1; }
           START=$(date +%s)
-          npx remotion render src/index.ts Video "../../chunk-${{ matrix.idx }}.mp4" --frames=${{ matrix.a }}-${{ matrix.b }} --codec h264 --concurrency=1 --timeout=180000 --props='{"voice": false}' --browser-executable=/usr/bin/google-chrome 2>&1 | tee "../../render-${{ matrix.idx }}.log"
+          PROPS='{"voice": false}'
+          if [ -n "${{ inputs.exp }}" ]; then PROPS="{\"voice\": false, \"exp\": \"${{ inputs.exp }}\"}"; fi
+          npx remotion render src/index.ts Video "../../chunk-${{ matrix.idx }}.mp4" --frames=${{ matrix.a }}-${{ matrix.b }} --codec h264 --concurrency=1 --timeout=180000 --props="$PROPS" --browser-executable=/usr/bin/google-chrome 2>&1 | tee "../../render-${{ matrix.idx }}.log"
           END=$(date +%s)
           NFRAMES=$(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
           echo "done $NFRAMES frames, $(( (END - START) / NFRAMES )) s/frame" > "../../timing-${{ matrix.idx }}.txt"
