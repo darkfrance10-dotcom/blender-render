@@ -57,6 +57,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: {pattern: "frames-chunk-*", path: all, merge-multiple: true}
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
       - run: |
           got=$(ls all | wc -l); echo "gate frames total: $got/${{ needs.prep.outputs.total }}"
           test "$got" -eq "${{ needs.prep.outputs.total }}"
