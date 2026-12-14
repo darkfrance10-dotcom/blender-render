@@ -1,0 +1,66 @@
+name: render-frames-bundle
+# Pont frames Python generique, repo PUBLIC uniquement.
+# Bundle: framespec.json {fps,f0,f1,pip} + render.py <a> <b> <outdir> -> f_%04d.jpg
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {description: "Release tag portant bundle.zip", required: true}
+      chunks: {description: "Chunks paralleles", required: true, default: "6"}
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+      fps: ${{ steps.mk.outputs.fps }}
+      total: ${{ steps.mk.outputs.total }}
+    steps:
+      - uses: actions/checkout@v4
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - id: mk
+        run: |
+          python3 - <<'EOF'
+          import json,os
+          spec=json.load(open("bundle/framespec.json")); f0,f1=int(spec["f0"]),int(spec["f1"])
+          n=max(1,int("${{ inputs.chunks }}")); total=f1-f0+1; per=(total+n-1)//n; inc=[]
+          for i in range(n):
+              a=f0+i*per; b=min(f1,a+per-1)
+              if a<=b: inc.append({"idx":i,"a":a,"b":b})
+          with open(os.environ["GITHUB_OUTPUT"],"a") as fh:
+              fh.write("matrix="+json.dumps({"include":inc})+"\n")
+              fh.write("fps="+str(spec.get("fps",30))+"\n"); fh.write("total="+str(total)+"\n")
+          print("frames",total,"chunks",len(inc))
+          EOF
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy: {fail-fast: false, matrix: "${{ fromJSON(needs.prep.outputs.matrix) }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+          pip install -q pillow
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-dejavu-core >/dev/null
+      - run: |
+          cd bundle && time python3 render.py ${{ matrix.a }} ${{ matrix.b }} ../frames_out
+          got=$(ls ../frames_out | wc -l); want=$(( ${{ matrix.b }} - ${{ matrix.a }} + 1 ))
+          echo "gate frames chunk: $got/$want"; test "$got" -eq "$want"
+      - uses: actions/upload-artifact@v4
+        with: {name: "frames-chunk-${{ matrix.idx }}", path: frames_out, retention-days: 1}
+  assemble:
+    needs: [prep, render]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: "frames-chunk-*", path: all, merge-multiple: true}
+      - run: |
+          got=$(ls all | wc -l); echo "gate frames total: $got/${{ needs.prep.outputs.total }}"
+          test "$got" -eq "${{ needs.prep.outputs.total }}"
+          ffmpeg -y -framerate ${{ needs.prep.outputs.fps }} -i all/f_%04d.jpg -c:v libx264 -pix_fmt yuv420p -crf 17 -r ${{ needs.prep.outputs.fps }} video-final.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 video-final.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: video-final, path: video-final.mp4, retention-days: 1}
