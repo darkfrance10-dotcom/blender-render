@@ -1,0 +1,98 @@
+name: render-explainer
+
+# Pont explainer-video : rend des chunks MP4 9:16 en parallele sur des
+# runners GitHub Actions, a partir d'un bundle.zip (release ephemere creee
+# par render-node/explainer/dispatch_explainer.py).
+#
+# Contrat du bundle :
+#   spec.json : {"duration":63.85,"fps":30,"aspect":"9:16"}
+#   engine/   : core/ + package.json du moteur explainer-video
+#   project/  : index.html du projet
+#   -> artifact chunk-N : chunk-N.mp4 muet (segment de temps du chunk)
+# Chrome est preinstallé sur les runners ubuntu-latest
+# (/usr/bin/google-chrome), ffmpeg aussi. Audio mixe en local apres concat.
+# Repo PUBLIC obligatoire : minutes illimitees + runners 4 vCPU / 16 Go.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag portant bundle.zip (spec.json + engine + project)"
+        required: true
+      chunks:
+        description: "Nombre de chunks paralleles"
+        required: true
+        default: "8"
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - id: mk
+        run: |
+          python3 - <<'EOF'
+          import json, os
+          spec = json.load(open("bundle/spec.json"))
+          dur, fps = float(spec["duration"]), int(spec.get("fps", 30))
+          n = max(1, int("${{ inputs.chunks }}"))
+          total = round(dur * fps)
+          per = (total + n - 1) // n
+          inc = []
+          for i in range(n):
+              a = i * per
+              b = min(total, a + per)
+              if a < b:
+                  inc.append({"idx": i, "start": a / fps, "dur": (b - a) / fps})
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write("matrix=" + json.dumps({"include": inc}) + "\n")
+          print("duration:", dur, "| frames:", total, "| chunks:", len(inc))
+          EOF
+
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prep.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - name: Install engine deps
+        working-directory: bundle/engine
+        run: npm install --no-audit --no-fund
+      - name: Render chunk ${{ matrix.idx }} (start ${{ matrix.start }}s dur ${{ matrix.dur }}s)
+        working-directory: bundle/engine
+        run: |
+          which google-chrome ffmpeg
+          export CHROME_PATH=/usr/bin/google-chrome
+          time node core/render/render-video.mjs ../project/index.html \
+            --aspect 9:16 --fps 30 \
+            --start ${{ matrix.start }} --duration ${{ matrix.dur }} \
+            --out ../chunk-${{ matrix.idx }}.mp4 2>&1 | tee ../render-${{ matrix.idx }}.log
+          ls -la ../chunk-${{ matrix.idx }}.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 ../chunk-${{ matrix.idx }}.mp4
+      - name: Upload chunk ${{ matrix.idx }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.idx }}
+          path: |
+            bundle/chunk-${{ matrix.idx }}.mp4
+            bundle/render-${{ matrix.idx }}.log
+          retention-days: 1
