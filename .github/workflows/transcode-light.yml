@@ -1,0 +1,56 @@
+name: transcode-light
+
+# Re-encodage leger d'un MP4 sur runner GitHub (copie de partage uniquement,
+# jamais le master). Source via release ephemere, resultat en artifact.
+# Repo PUBLIC obligatoire : minutes illimitees.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag portant le MP4 source"
+        required: true
+      asset:
+        description: "Nom du fichier source dans la release"
+        required: true
+      crf:
+        description: "CRF x264"
+        required: false
+        default: "21"
+
+jobs:
+  transcode:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p "${{ inputs.asset }}"
+          ls -la "${{ inputs.asset }}"
+      - name: Install ffmpeg
+        run: |
+          if which ffmpeg >/dev/null 2>&1; then ffmpeg -version | head -1; exit 0; fi
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && break
+            sleep 15
+          done
+          ffmpeg -version | head -1
+      - name: Transcode CRF ${{ inputs.crf }} preset slow
+        run: |
+          time ffmpeg -y -v error -stats -i "${{ inputs.asset }}" \
+            -map 0:v:0 -map 0:a:0 \
+            -c:v libx264 -preset slow -crf "${{ inputs.crf }}" \
+            -pix_fmt yuv420p -profile:v high \
+            -c:a aac -b:a 160k \
+            -movflags +faststart light.mp4
+          ls -la light.mp4
+          ffprobe -v error -show_entries format=duration,size \
+            -show_entries stream=codec_name,width,height,r_frame_rate \
+            -of default=noprint_wrappers=1 light.mp4
+      - name: Upload light copy
+        uses: actions/upload-artifact@v4
+        with:
+          name: light
+          path: light.mp4
+          retention-days: 1
