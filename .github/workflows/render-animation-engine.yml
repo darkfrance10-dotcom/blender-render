@@ -1,0 +1,33 @@
+name: render-animation-engine
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+jobs:
+  shot:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shot: [carry, lock, through]
+    steps:
+      - name: Download bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "${{ github.repository }}" -p bundle.zip
+          unzip -q bundle.zip
+      - name: Install GL and Python deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libegl1 libgl1 libgl1-mesa-dri ffmpeg > /dev/null
+          python3 -m pip install -q moderngl numpy scipy opencv-python-headless pillow imageio-ffmpeg python-dotenv
+      - name: Render shot preview
+        run: |
+          cd bundle
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine render story --quality preview --shot ${{ matrix.shot }}
+          cp story/out/preview.mp4 ../shot-${{ matrix.shot }}.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shot-${{ matrix.shot }}
+          path: shot-${{ matrix.shot }}.mp4
