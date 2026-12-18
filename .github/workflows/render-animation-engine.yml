@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        shot: [run]
+        shot: [ice, run, climb, pull, carry]
     steps:
       - name: Download bundle
         env:
