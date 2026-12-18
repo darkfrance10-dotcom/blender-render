@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        shot: [drought, library, scrap, tower, light, water]
+        shot: [drought, scrap]
     steps:
       - name: Download bundle
         env:
