@@ -32,6 +32,11 @@ jobs:
             LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine still story --at 8.5 10 11 18.5 19.5 20.5 45 48 50
             mkdir -p ../stills-out
             cp story/out/grid.jpg story/out/frame-*.png ../stills-out/
+          elif [ "${{ matrix.shot }}" = "check" ]; then
+            mkdir -p ../stills-out
+            set -o pipefail
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine check story 2>&1 | tee ../stills-out/check.log
+            cp story/out/checks.json ../stills-out/
           else
             LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine render story --quality preview --shot ${{ matrix.shot }}
             cp story/out/preview.mp4 ../shot-${{ matrix.shot }}.mp4
