@@ -4,12 +4,15 @@ on:
     inputs:
       tag:
         required: true
+      shots:
+        required: false
+        default: '["drought","library","scrap","tower","light","water"]'
 jobs:
   shot:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        shot: [drought, scrap]
+        shot: ${{ fromJSON(inputs.shots) }}
     steps:
       - name: Download bundle
         env:
@@ -22,12 +25,21 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb libegl1 libgl1 libgl1-mesa-dri ffmpeg > /dev/null
           python3 -m pip install -q moderngl numpy scipy opencv-python-headless pillow imageio-ffmpeg python-dotenv
-      - name: Render shot preview
+      - name: Render shot preview or stills
         run: |
           cd bundle
-          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine render story --quality preview --shot ${{ matrix.shot }}
-          cp story/out/preview.mp4 ../shot-${{ matrix.shot }}.mp4
+          if [ "${{ matrix.shot }}" = "stills" ]; then
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine still story --at 8.5 10 11 18.5 19.5 20.5 45 48 50
+            mkdir -p ../stills-out
+            cp story/out/grid.jpg story/out/frame-*.png ../stills-out/
+          else
+            LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 -m engine render story --quality preview --shot ${{ matrix.shot }}
+            cp story/out/preview.mp4 ../shot-${{ matrix.shot }}.mp4
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: shot-${{ matrix.shot }}
-          path: shot-${{ matrix.shot }}.mp4
+          path: |
+            shot-${{ matrix.shot }}.mp4
+            stills-out/
+          if-no-files-found: ignore
