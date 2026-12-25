@@ -34,7 +34,7 @@ jobs:
           PY
       - name: Convert image to textured mesh
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libegl1-mesa >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri >/dev/null
           time xvfb-run -a python3 TripoSR/run.py input.png --device cpu --chunk-size 4096 --mc-resolution "${{ inputs.mc_resolution }}" --foreground-ratio 0.92 --output-dir output --model-save-format obj --bake-texture --texture-resolution "${{ inputs.texture_resolution }}"
           find output -type f -ls
       - name: Pack GLB
