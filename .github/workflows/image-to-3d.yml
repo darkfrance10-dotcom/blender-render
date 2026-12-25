@@ -5,6 +5,7 @@ on:
       tag: {description: release tag with input image, required: true}
       mc_resolution: {description: marching cubes resolution, default: '256'}
       texture_resolution: {description: texture size, default: '2048'}
+      bake_texture: {description: bake atlas or vertex colors, default: 'true'}
 jobs:
   triposr:
     runs-on: ubuntu-latest
@@ -35,20 +36,26 @@ jobs:
       - name: Convert image to textured mesh
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri >/dev/null
-          time xvfb-run -a python3 TripoSR/run.py input.png --device cpu --chunk-size 4096 --mc-resolution "${{ inputs.mc_resolution }}" --foreground-ratio 0.92 --output-dir output --model-save-format obj --bake-texture --texture-resolution "${{ inputs.texture_resolution }}"
+          time xvfb-run -a python3 TripoSR/run.py input.png --device cpu --chunk-size 4096 --mc-resolution "${{ inputs.mc_resolution }}" --foreground-ratio 0.92 --output-dir output --model-save-format ${{ inputs.bake_texture == 'true' && 'obj' || 'glb' }} ${{ inputs.bake_texture == 'true' && '--bake-texture' || '' }} --texture-resolution "${{ inputs.texture_resolution }}"
           find output -type f -ls
       - name: Pack GLB
         run: |
           python3 - <<'PY'
           import trimesh
           from PIL import Image
-          mesh=trimesh.load('output/0/mesh.obj', process=False)
-          tex=Image.open('output/0/texture.png').convert('RGB')
-          mesh.visual=trimesh.visual.TextureVisuals(uv=mesh.visual.uv, image=tex)
-          mesh.export('model.glb')
-          print('vertices',len(mesh.vertices),'faces',len(mesh.faces),'texture',tex.size)
+          import os
+          if os.path.exists('output/0/mesh.glb'):
+              mesh=trimesh.load('output/0/mesh.glb', process=False)
+              if hasattr(mesh,'geometry'): mesh=list(mesh.geometry.values())[0]
+              mesh.export('model.glb'); print('vertices',len(mesh.vertices),'faces',len(mesh.faces),'vertex_colors')
+          else:
+              mesh=trimesh.load('output/0/mesh.obj', process=False)
+              tex=Image.open('output/0/texture.png
+            output/0/mesh.glb').convert('RGB')
+              mesh.visual=trimesh.visual.TextureVisuals(uv=mesh.visual.uv, image=tex)
+              mesh.export('model.glb'); print('vertices',len(mesh.vertices),'faces',len(mesh.faces),'texture',tex.size)
           PY
-          ls -lh model.glb output/0/*
+          ls -lh model.glb output/0/* || true
       - uses: actions/upload-artifact@v4
         with:
           name: image-to-3d-model
@@ -56,4 +63,5 @@ jobs:
             model.glb
             output/0/mesh.obj
             output/0/texture.png
+            output/0/mesh.glb
             output/0/input.png
