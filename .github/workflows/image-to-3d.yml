@@ -1,0 +1,58 @@
+name: image-to-3d
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {description: release tag with input image, required: true}
+      mc_resolution: {description: marching cubes resolution, default: '256'}
+      texture_resolution: {description: texture size, default: '2048'}
+jobs:
+  triposr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Download input bundle
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" --pattern 'bundle.zip'
+          unzip -o bundle.zip
+          ls -lh
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: Install TripoSR CPU
+        run: |
+          pip install -q --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+          git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git
+          pip install -q --no-cache-dir omegaconf==2.3.0 Pillow einops transformers==4.35.0 trimesh rembg[cpu] huggingface-hub xatlas scikit-image moderngl
+          python3 - <<'PY'
+          import pathlib
+          p=pathlib.Path('TripoSR/tsr/models/isosurface.py'); s=p.read_text()
+          s=s.replace('from torchmcubes import marching_cubes', '''from skimage.measure import marching_cubes as _mc
+          def marching_cubes(level, thresh):
+              v,f,_,_=_mc(level.cpu().numpy(), thresh)
+              return torch.from_numpy(v.copy()).float(), torch.from_numpy(f.copy()).long()''')
+          p.write_text(s)
+          PY
+      - name: Convert image to textured mesh
+        run: |
+          time python3 TripoSR/run.py input.png --device cpu --chunk-size 4096 --mc-resolution "${{ inputs.mc_resolution }}" --foreground-ratio 0.92 --output-dir output --model-save-format obj --bake-texture --texture-resolution "${{ inputs.texture_resolution }}"
+          find output -type f -ls
+      - name: Pack GLB
+        run: |
+          python3 - <<'PY'
+          import trimesh
+          from PIL import Image
+          mesh=trimesh.load('output/0/mesh.obj', process=False)
+          tex=Image.open('output/0/texture.png').convert('RGB')
+          mesh.visual=trimesh.visual.TextureVisuals(uv=mesh.visual.uv, image=tex)
+          mesh.export('model.glb')
+          print('vertices',len(mesh.vertices),'faces',len(mesh.faces),'texture',tex.size)
+          PY
+          ls -lh model.glb output/0/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-to-3d-model
+          path: |
+            model.glb
+            output/0/mesh.obj
+            output/0/texture.png
+            output/0/input.png
