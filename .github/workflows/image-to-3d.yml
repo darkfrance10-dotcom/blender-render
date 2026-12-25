@@ -50,8 +50,7 @@ jobs:
               mesh.export('model.glb'); print('vertices',len(mesh.vertices),'faces',len(mesh.faces),'vertex_colors')
           else:
               mesh=trimesh.load('output/0/mesh.obj', process=False)
-              tex=Image.open('output/0/texture.png
-            output/0/mesh.glb').convert('RGB')
+              tex=Image.open('output/0/texture.png').convert('RGB')
               mesh.visual=trimesh.visual.TextureVisuals(uv=mesh.visual.uv, image=tex)
               mesh.export('model.glb'); print('vertices',len(mesh.vertices),'faces',len(mesh.faces),'texture',tex.size)
           PY
