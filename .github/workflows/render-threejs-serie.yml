@@ -146,6 +146,8 @@ jobs:
               os.rename(p, os.path.join("frames", os.path.basename(p)))
           print("GATE OK assemblage:", len(want), "frames continues")
           EOF
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Encode master 1080x1920 crf14 + preview 720 faststart
         run: |
           FPS=${{ needs.prep.outputs.fps }}
