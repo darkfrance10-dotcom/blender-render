@@ -156,8 +156,8 @@ jobs:
           AUDIO=""
           if [ -f bundle/mix.wav ]; then AUDIO="-i bundle/mix.wav"; fi
           ffmpeg -v error -y -framerate $FPS -start_number $F0 -i frames/f%04d.jpg $AUDIO \
-            -frames:v $N -vf "scale=1080:1920:flags=lanczos" \
-            -c:v libx264 -preset medium -crf 14 -pix_fmt yuv420p -r $FPS \
+            -frames:v $N -vf "hqdn3d=1.2:1.2:3:3,scale=1080:1920:flags=lanczos" \
+            -c:v libx264 -preset slow -crf 14 -pix_fmt yuv420p -r $FPS \
             $( [ -n "$AUDIO" ] && echo "-c:a aac -b:a 192k -ar 48000 -shortest" ) \
             -movflags +faststart master.mp4
           ffmpeg -v error -y -i master.mp4 -vf "scale=720:1280:flags=lanczos" \
@@ -172,9 +172,13 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: video-final
-          path: |
-            master.mp4
-            preview.mp4
+          name: video-master
+          path: master.mp4
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-preview
+          path: preview.mp4
           retention-days: 1
           if-no-files-found: error
