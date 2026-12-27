@@ -1,0 +1,49 @@
+name: render-vox
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {required: true}
+      chunks: {required: true, default: "8"}
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - id: mk
+        run: |
+          python3 - <<'EOF'
+          import json,os
+          spec=json.load(open("bundle/vox.json")); total=int(spec["frames"]); n=int("${{ inputs.chunks }}")
+          per=(total+n-1)//n; inc=[]
+          for i in range(n):
+              a=i*per; b=min(total,a+per)-1
+              if a<=b: inc.append({"idx":i,"a":a,"b":b})
+          open(os.environ["GITHUB_OUTPUT"],"a").write("matrix="+json.dumps({"include":inc})+"\n")
+          EOF
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prep.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "20"}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+          cd bundle/engine && npm ci --no-audit --no-fund
+          npx remotion render src/index.js Vox ../chunk-${{ matrix.idx }}.mp4 --props=../props.json --public-dir=../assets --muted --scale=1.5 --crf=14 --frames=${{ matrix.a }}-${{ matrix.b }} --concurrency=4 --browser-executable=/usr/bin/google-chrome
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.idx }}
+          path: bundle/chunk-${{ matrix.idx }}.mp4
+          retention-days: 1
