@@ -41,7 +41,7 @@ jobs:
           gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
           python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
           cd bundle/engine && npm ci --no-audit --no-fund
-          npx remotion render src/index.js Vox ../chunk-${{ matrix.idx }}.mp4 --props=../props.json --public-dir=../assets --muted --scale=1.5 --crf=14 --frames=${{ matrix.a }}-${{ matrix.b }} --concurrency=2 --timeout=180000 --browser-executable=/usr/bin/google-chrome
+          npx remotion render src/index.js Vox ../chunk-${{ matrix.idx }}.mp4 --props=../props.json --public-dir=../assets --muted --scale=1 --crf=14 --frames=${{ matrix.a }}-${{ matrix.b }} --concurrency=2 --timeout=180000 --browser-executable=/usr/bin/google-chrome
       - uses: actions/upload-artifact@v4
         with:
           name: chunk-${{ matrix.idx }}
