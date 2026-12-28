@@ -1,0 +1,35 @@
+name: render-cartoon-shorts
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_url:
+        required: true
+        type: string
+jobs:
+  scene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [dress, run, chain, build]
+    steps:
+      - name: Get bundle
+        run: |
+          curl -sL "${{ inputs.bundle_url }}" -o bundle.zip
+          unzip -q bundle.zip
+          ls
+      - name: Blender
+        run: |
+          curl -sL -A "Mozilla/5.0" -o blender.tar.xz https://mirrors.ocf.berkeley.edu/blender/release/Blender4.5/blender-4.5.10-linux-x64.tar.xz
+          tar -xf blender.tar.xz
+          ./blender-4.5.10-linux-x64/blender --version | head -1
+      - name: Render scene
+        run: |
+          mkdir -p out-${{ matrix.scene }}
+          ./blender-4.5.10-linux-x64/blender -b --factory-startup --python-exit-code 3 -P skill/scripts/scene.py -- project/build/plan.json ${{ matrix.scene }} out-${{ matrix.scene }} --scale 40 --every 2
+          ls out-${{ matrix.scene }} | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.scene }}
+          path: out-${{ matrix.scene }}
