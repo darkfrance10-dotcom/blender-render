@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [dress, run, chain, build]
+        scene: [dress, run, guards, chain, build, cell, air, laugh, sick, doctor, dig, dummy, slip, far, free, catch, gear, petition, pardon, final]
     steps:
       - name: Get bundle
         run: |
