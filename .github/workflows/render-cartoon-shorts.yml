@@ -5,6 +5,10 @@ on:
       bundle_url:
         required: true
         type: string
+      scenes:
+        required: false
+        type: string
+        default: '["dress","run","guards","chain","build","cell","air","laugh","sick","doctor","dig","dummy","slip","far","free","catch","gear","petition","pardon","final"]'
 jobs:
   scene:
     runs-on: ubuntu-latest
@@ -12,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scene: [dress, run, guards, chain, build, cell, air, laugh, sick, doctor, dig, dummy, slip, far, free, catch, gear, petition, pardon, final]
+        scene: ${{ fromJson(inputs.scenes) }}
     steps:
       - name: Get bundle
         run: |
