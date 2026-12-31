@@ -1,0 +1,37 @@
+name: render-vox-style
+on:
+  workflow_dispatch:
+    inputs:
+      tag: {required: true}
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "20"}
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+          ls bundle bundle/reel
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          mkdir -p "$HOME/.cache/reel-maker"
+          python3 -m venv "$HOME/.cache/reel-maker/venv"
+          "$HOME/.cache/reel-maker/venv/bin/pip" install -q numpy scipy pillow
+          cd "$HOME/.cache/reel-maker" && echo '{"private":true}' > package.json && npm install --silent playwright && npx playwright install --with-deps chromium
+      - run: |
+          cd bundle
+          bash scripts/build.sh reel final
+          ls -lh reel/out/
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height,r_frame_rate,nb_frames -of default=noprint_wrappers=1 reel/out/reel.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vox-style-out
+          path: |
+            bundle/reel/out/reel.mp4
+            bundle/reel/out/cuts.jpg
+            bundle/reel/out/info.json
+          retention-days: 1
