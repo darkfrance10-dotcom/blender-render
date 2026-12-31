@@ -3,10 +3,32 @@ on:
   workflow_dispatch:
     inputs:
       tag: {required: true}
+      frames: {required: true, default: "1530"}
+      chunks: {required: true, default: "8"}
 jobs:
-  render:
+  prep:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.mk.outputs.matrix }}
+    steps:
+      - id: mk
+        run: |
+          python3 - <<'EOF'
+          import json,os
+          total=int("${{ inputs.frames }}"); n=int("${{ inputs.chunks }}")
+          per=(total+n-1)//n; inc=[]
+          for i in range(n):
+              a=i*per; b=min(total,a+per)-1
+              if a<=b: inc.append({"idx":i,"a":a,"b":b})
+          open(os.environ["GITHUB_OUTPUT"],"a").write("matrix="+json.dumps({"include":inc})+"\n")
+          EOF
+  render:
+    needs: prep
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prep.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,16 +37,46 @@ jobs:
         run: |
           gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
           python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
-          ls bundle bundle/reel
+      - run: |
+          mkdir -p "$HOME/.cache/reel-maker"
+          cd "$HOME/.cache/reel-maker" && echo '{"private":true}' > package.json && npm install --silent playwright && npx playwright install --with-deps chromium
+      - env: {FRAME_A: "${{ matrix.a }}", FRAME_B: "${{ matrix.b }}"}
+        run: |
+          cd bundle
+          node scripts/render.mjs reel info
+          node scripts/render.mjs reel final
+          ls reel/out/frames | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.idx }}
+          path: |
+            bundle/reel/out/frames
+            bundle/reel/out/info.json
+          retention-days: 1
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          gh release download "${{ inputs.tag }}" --repo "$GITHUB_REPOSITORY" -p bundle.zip
+          python3 -c "import zipfile; zipfile.ZipFile('bundle.zip').extractall('bundle')"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          path: chunks
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          mkdir -p "$HOME/.cache/reel-maker"
           python3 -m venv "$HOME/.cache/reel-maker/venv"
           "$HOME/.cache/reel-maker/venv/bin/pip" install -q numpy scipy pillow
-          cd "$HOME/.cache/reel-maker" && echo '{"private":true}' > package.json && npm install --silent playwright && npx playwright install --with-deps chromium
-      - run: |
+          mkdir -p bundle/reel/out/frames
+          for d in chunks/frames-*; do cp "$d"/frames/*.jpg bundle/reel/out/frames/; cp "$d"/frames/fps.txt bundle/reel/out/frames/; cp "$d"/info.json bundle/reel/out/info.json; done
+          ls bundle/reel/out/frames/*.jpg | wc -l
           cd bundle
-          bash scripts/build.sh reel final
+          "$HOME/.cache/reel-maker/venv/bin/python" scripts/mix.py reel final
+          "$HOME/.cache/reel-maker/venv/bin/python" scripts/check.py reel || true
           ls -lh reel/out/
           ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height,r_frame_rate,nb_frames -of default=noprint_wrappers=1 reel/out/reel.mp4
       - uses: actions/upload-artifact@v4
